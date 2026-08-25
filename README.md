@@ -1,8 +1,8 @@
 # doover-dotnet
 
 A client library for writing **Doover device applications and cloud processors in
-C#** — the .NET counterpart to [`pydoover`](../pydoover), alongside
-[`doover-rs`](../doover-rs) for Rust.
+C#** — the .NET counterpart to [`pydoover`](https://github.com/getdoover/pydoover), alongside
+[`doover-rs`](https://github.com/getdoover/doover-rs) for Rust.
 
 Device apps talk to the local **Doover Device Agent** (DDA) over gRPC to read and
 write channels (aggregates, messages, events); this repository wraps that
@@ -214,8 +214,13 @@ Install it as a global tool — the command is `doover` even though the assembly
 `doover-cli`:
 
 ```sh
-dotnet tool install --global --add-source ./artifacts Doover.Cli
+dotnet tool install --global Doover.Cli
 ```
+
+Note the command name is deliberately the same as pydoover's and doover-rs' — they
+are replacements for each other, so you install one. On a machine that has more
+than one, `~/.local/bin` (pip) usually shadows `~/.dotnet/tools` (dotnet tool);
+check with `type -a doover` if a flag you expect isn't recognised.
 
 pydoover's `--shell` is deliberately rejected. It existed only to amortise
 Python's ~0.8 s interpreter startup across calls, which this binary doesn't pay;
@@ -269,6 +274,32 @@ The gRPC layer is covered by an in-process fake agent
 default write must *omit* `qos` and `agent_id`, not send their defaults), the
 subscription stream, the tags runtime's buffering and the whole application
 lifecycle are all exercised end to end rather than mocked.
+
+## Releasing
+
+Packages go to [nuget.org](https://www.nuget.org) — the C# equivalent of PyPI.
+Releases are cut from a git tag, so the version lives in one place instead of
+being edited into `Directory.Build.props` and drifting from what shipped.
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+That runs `.github/workflows/release.yml`, which derives the version from the tag,
+builds, runs the tests, packs all four packages plus symbol packages, pushes them
+to nuget.org in dependency order, and opens a GitHub release with the packages
+attached. It needs a `NUGET_API_KEY` repository secret; without one the pack still
+runs and uploads the packages as build artifacts, so tagging is a safe dry run.
+
+To pack locally without publishing:
+
+```sh
+dotnet pack -c Release -p:Version=0.1.0 -o ./artifacts
+```
+
+Packages carry a symbol package and SourceLink, so a consumer can step into this
+library's source straight from NuGet.
 
 ## Why C#
 

@@ -8,14 +8,46 @@
     <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
     <InvariantGlobalization>true</InvariantGlobalization>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
 
+  <!--
+    Package identity. `Version` is the development default; a release overrides it
+    from the git tag (see .github/workflows/release.yml), so the number lives in
+    exactly one place — the tag — rather than being edited here per release.
+  -->
+  <PropertyGroup>
     <Version>0.1.0</Version>
     <Authors>Doover</Authors>
     <Company>Doover</Company>
+    <Product>Doover for .NET</Product>
+    <Copyright>Copyright (c) Doover</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <RepositoryUrl>https://github.com/getdoover/doover-dotnet</RepositoryUrl>
     <PackageProjectUrl>https://github.com/getdoover/doover-dotnet</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/getdoover/doover-dotnet</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
+    <PackageTags>doover;iot;telemetry;grpc;scada;industrial</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
+
+  <!--
+    Debuggability of a published package: a symbol package plus SourceLink (built
+    into the .NET 8 SDK) means a consumer can step into this library's source
+    straight from NuGet, which is the difference between a useful stack trace and
+    a dead end at the package boundary.
+  -->
+  <PropertyGroup>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <!-- Deterministic output, so the same commit packs to the same bytes. -->
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <!-- nuget.org renders this on the package page; it can't follow the main
+       README's repo-relative links, so packages carry their own. -->
+  <ItemGroup Condition="'$(IsPackable)' != 'false'">
+    <None Include="$(MSBuildThisFileDirectory)README.nuget.md" Pack="true" PackagePath="README.md" />
+  </ItemGroup>
 
 </Project>

@@ -1,0 +1,97 @@
+name: Release
+
+# Releases are cut from a tag, so the version number lives in exactly one place —
+# the tag — instead of being edited into Directory.Build.props per release and
+# drifting from what was actually shipped.
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# Set the NUGET_API_KEY secret first (Settings -> Secrets and variables ->
+# Actions). Without it the pack still runs and uploads the packages as build
+# artifacts, so a dry run is just a tag on a branch.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to pack (e.g. 0.1.0). Packs only; does not publish.'
+        required: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # for creating the GitHub release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # SourceLink embeds commit info, so it needs real history.
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Resolve the version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ github.event.inputs.version }}"
+          else
+            # refs/tags/v1.2.3 -> 1.2.3
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::'$VERSION' is not a semver version; tag as vMAJOR.MINOR.PATCH[-prerelease]"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Releasing $VERSION"
+
+      - name: Build
+        run: dotnet build --configuration Release -p:Version=${{ steps.version.outputs.version }}
+
+      # A release that fails its own tests is not a release.
+      - name: Test
+        run: dotnet test --configuration Release --no-build
+
+      - name: Pack
+        run: |
+          dotnet pack --configuration Release --no-build \
+            -p:Version=${{ steps.version.outputs.version }} \
+            -p:ContinuousIntegrationBuild=true \
+            --output ./artifacts
+          ls -la ./artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nupkg-${{ steps.version.outputs.version }}
+          path: ./artifacts/*
+
+      - name: Publish to nuget.org
+        if: github.event_name == 'push' && env.NUGET_API_KEY != ''
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          # Deliberate order: Doover.Protocol is a dependency of Doover, and a
+          # consumer restoring in the window between the two being indexed would
+          # fail. --skip-duplicate makes a re-run of a partial push safe.
+          for package in Doover.Protocol Doover Doover.Lambda Doover.Cli; do
+            echo "pushing $package"
+            dotnet nuget push "./artifacts/${package}.${{ steps.version.outputs.version }}.nupkg" \
+              --api-key "$NUGET_API_KEY" \
+              --source https://api.nuget.org/v3/index.json \
+              --skip-duplicate
+          done
+
+      - name: Create the GitHub release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            ./artifacts/*.nupkg
