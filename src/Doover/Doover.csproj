@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Doover</RootNamespace>
+    <PackageId>Doover</PackageId>
+    <Description>Client library for writing Doover device applications and cloud processors in C# — the .NET counterpart to pydoover.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Public API is documented where it matters; don't fail the build on gaps. -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Doover.Protocol/Doover.Protocol.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Doover.Tests" />
+  </ItemGroup>
+
+</Project>

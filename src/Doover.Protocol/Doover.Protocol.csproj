@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Doover.Protocol</RootNamespace>
+    <PackageId>Doover.Protocol</PackageId>
+    <Description>Generated protobuf/gRPC types for the Doover sidecar services (device agent, platform interface, modbus interface) and grpc.health.v1.</Description>
+    <!-- Generated code: don't hold protoc's output to our warning bar. -->
+    <NoWarn>$(NoWarn);CS8981;CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Client stubs are what apps use; the server stubs are generated too so the
+      tests can stand up in-process fakes of the sidecars.
+    -->
+    <Protobuf Include="../../protos/*.proto" ProtoRoot="../../protos" GrpcServices="Both" />
+  </ItemGroup>
+
+</Project>

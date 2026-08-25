@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Doover.Cli</RootNamespace>
+    <!--
+      Not `doover`: the deps-file writer keys libraries case-insensitively, so a
+      `doover` assembly collides with the referenced `Doover` library and the
+      build fails inside GenerateDepsFile. Installed as a tool the command is
+      still `doover` (ToolCommandName below).
+    -->
+    <AssemblyName>doover-cli</AssemblyName>
+    <PackageId>Doover.Cli</PackageId>
+    <Description>Command-line client for the Doover device sidecars (device agent, platform interface, modbus interface).</Description>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>doover</ToolCommandName>
+    <PublishTrimmed>false</PublishTrimmed>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Doover/Doover.csproj" />
+  </ItemGroup>
+
+</Project>

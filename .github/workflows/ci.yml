@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore
+        run: dotnet restore
+
+      # TreatWarningsAsErrors is on, so this is also the lint gate.
+      - name: Build
+        run: dotnet build --configuration Release --no-restore
+
+      - name: Test
+        run: dotnet test --configuration Release --no-build --verbosity normal
+
+      # The protos are vendored from pydoover with one added line; if a
+      # re-vendor drifts, the diff should show up here rather than in a release.
+      - name: Check the vendored protos are reproducible
+        run: |
+          if [ -d ../pydoover ]; then
+            ./scripts/vendor-protos.py ../pydoover
+            git diff --exit-code protos/
+          else
+            echo "pydoover checkout not present; skipping the re-vendor check"
+          fi
+
+  pack:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Pack
+        run: dotnet pack --configuration Release --output ./artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nupkg
+          path: ./artifacts/*.nupkg

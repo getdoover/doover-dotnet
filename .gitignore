@@ -1,0 +1,28 @@
+# Build output
+bin/
+obj/
+artifacts/
+*.user
+*.suo
+
+# Test output
+[Tt]est[Rr]esult*/
+coverage*.json
+coverage*.xml
+*.coverage
+
+# Publish output
+publish/
+*.nupkg
+
+# Editors
+.vs/
+.vscode/
+.idea/
+*.swp
+
+# macOS
+.DS_Store
+
+# Local tool state
+.dotnet/
