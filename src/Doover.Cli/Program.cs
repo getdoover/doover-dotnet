@@ -35,9 +35,33 @@ internal static class Program
 
     internal static async Task<int> Main(string[] args)
     {
+        using var interrupt = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            // Stream commands (listen_channel) exit cleanly on Ctrl-C rather than
+            // dumping a cancellation stack.
+            e.Cancel = true;
+            interrupt.Cancel();
+        };
+
+        return await RunAsync(args, Console.Out, Console.Error, interrupt.Token);
+    }
+
+    /// <summary>
+    /// The whole CLI, over injected writers: everything <see cref="Main"/> does
+    /// except installing the Ctrl-C handler. Split out so tests can drive real
+    /// commands against a fake sidecar and read what a user would see, without
+    /// reaching for process-global console state.
+    /// </summary>
+    internal static async Task<int> RunAsync(
+        string[] args,
+        TextWriter stdout,
+        TextWriter stderr,
+        CancellationToken cancellationToken)
+    {
         if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
         {
-            PrintUsage();
+            PrintUsage(stdout);
             return args.Length == 0 ? 1 : 0;
         }
 
@@ -48,7 +72,7 @@ internal static class Program
         }
         catch (CommandLineException e)
         {
-            Console.Error.WriteLine($"Error: {e.Message}");
+            stderr.WriteLine($"Error: {e.Message}");
             return 1;
         }
 
@@ -57,28 +81,19 @@ internal static class Program
             DooverLog.Factory = new ConsoleLoggerFactory(LogLevel.Debug);
         }
 
-        using var interrupt = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, e) =>
-        {
-            // Stream commands (listen_channel) exit cleanly on Ctrl-C rather than
-            // dumping a cancellation stack.
-            e.Cancel = true;
-            interrupt.Cancel();
-        };
-
         try
         {
-            var result = await DispatchAsync(parsed, interrupt.Token);
+            var result = await DispatchAsync(parsed, stdout, cancellationToken);
             if (result is not null)
             {
-                Console.WriteLine(PythonJson.Dump(result));
+                stdout.WriteLine(PythonJson.Dump(result));
             }
 
             return 0;
         }
         catch (CommandLineException e)
         {
-            Console.Error.WriteLine($"Error: {e.Message}");
+            stderr.WriteLine($"Error: {e.Message}");
             return 1;
         }
         catch (OperationCanceledException)
@@ -95,7 +110,7 @@ internal static class Program
                 root = inner;
             }
 
-            Console.Error.WriteLine(
+            stderr.WriteLine(
                 ReferenceEquals(root, e)
                     ? $"Error: {e.Message}"
                     : $"Error: {e.Message} ({root.Message})");
@@ -103,7 +118,10 @@ internal static class Program
         }
     }
 
-    private static Task<JsonNode?> DispatchAsync(CommandLine parsed, CancellationToken cancellationToken)
+    private static Task<JsonNode?> DispatchAsync(
+        CommandLine parsed,
+        TextWriter stdout,
+        CancellationToken cancellationToken)
     {
         var command = parsed.Command
             ?? throw new CommandLineException("missing command; run `doover --help`");
@@ -116,6 +134,7 @@ internal static class Program
                     Resolve(parsed.GetString("app_key"), "APP_KEY", DefaultAppKey),
                     command,
                     parsed,
+                    stdout,
                     cancellationToken);
 
             case "platform":
@@ -150,9 +169,9 @@ internal static class Program
         return string.IsNullOrEmpty(fromEnvironment) ? fallback : fromEnvironment;
     }
 
-    private static void PrintUsage()
+    private static void PrintUsage(TextWriter stdout)
     {
-        Console.WriteLine(
+        stdout.WriteLine(
             """
             doover — interact with the Doover device sidecars over gRPC.
 
@@ -172,11 +191,11 @@ internal static class Program
             everywhere snake_case is. Results print as JSON on stdout.
             """);
 
-        Console.WriteLine();
-        Console.WriteLine($"device_agent: {string.Join(", ", DeviceAgentCommands.Names)}");
-        Console.WriteLine();
-        Console.WriteLine($"platform:     {string.Join(", ", PlatformCommands.Names)}");
-        Console.WriteLine();
-        Console.WriteLine($"modbus:       {string.Join(", ", ModbusCommands.Names)}");
+        stdout.WriteLine();
+        stdout.WriteLine($"device_agent: {string.Join(", ", DeviceAgentCommands.Names)}");
+        stdout.WriteLine();
+        stdout.WriteLine($"platform:     {string.Join(", ", PlatformCommands.Names)}");
+        stdout.WriteLine();
+        stdout.WriteLine($"modbus:       {string.Join(", ", ModbusCommands.Names)}");
     }
 }

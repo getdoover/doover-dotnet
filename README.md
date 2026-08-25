@@ -268,12 +268,23 @@ On top of that, `ExportGoldenTests` re-exports the real
 `json.dumps(indent=4)` formatting and the absence of a trailing newline in one
 assertion.
 
-The gRPC layer is covered by an in-process fake agent
-(`tests/Doover.Tests/FakeDeviceAgent.cs`) over the real transport, so the
-`data_json` codec, the header-to-exception mapping, proto field presence (a
-default write must *omit* `qos` and `agent_id`, not send their defaults), the
-subscription stream, the tags runtime's buffering and the whole application
-lifecycle are all exercised end to end rather than mocked.
+The gRPC layer is covered by in-process fakes of all three sidecars
+(`FakeDeviceAgent`, `FakePlatformInterface`, `FakeModbusInterface`) served over
+the real transport by Kestrel, so the `data_json` codec, the
+header-to-exception mapping, proto field presence (a default write must *omit*
+`qos` and `agent_id`, not send their defaults), the subscription stream, the
+shared channel's retry-on-`Unavailable` and deadline handling, the tags
+runtime's buffering and the whole application lifecycle are exercised end to end
+rather than mocked. The cloud data client runs against a scripted
+`HttpMessageHandler` that records what went out, and the processor pipeline runs
+whole invocations — token upgrade, filters, handler, tag commit, invocation
+summary — against the same recorder.
+
+The CLI is covered the same way: `Program.RunAsync` is driven with real argument
+vectors against a fake agent, over injected writers, so what a device script
+types is checked against what lands on the wire and what prints on stdout.
+
+`dotnet test` runs 436 tests.
 
 ## Releasing
 

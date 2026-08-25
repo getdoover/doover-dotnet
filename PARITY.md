@@ -106,6 +106,14 @@ future sync doesn't "fix" them back.
   `None` and doover-rs returns `Option<T>`; C# has no such type for an
   unconstrained `T`, and returning `default(T)` would turn "never set" into
   `0.0`. `Tag<T>` exposes `TryGet`, `GetOr` and `GetJson` instead.
+- **A pre-epoch snowflake throws instead of wrapping.** pydoover's
+  `generate_snowflake_id_at` subtracts the doover epoch in signed arithmetic, so a
+  time before 2025-01-01 yields a negative id that protobuf then refuses to put in
+  a `uint64` field — wrong, but loud. The same subtraction here is unsigned and
+  would wrap to a huge valid-looking id, quietly turning a `--before` bound into
+  one above every real message. `Snowflake.GenerateAt` rejects the timestamp at the
+  source. doover-rs has the same unguarded subtraction (`snowflake.rs:70`), so this
+  is a divergence from both ports rather than a parity regression.
 - **`log_on=` triggers are typed attributes, not a string grammar.** pydoover
   passes descriptor objects and doover-rs parses an attribute grammar in a proc
   macro; C# attributes take constructor arguments, so each trigger is its own

@@ -42,4 +42,23 @@ public class SnowflakeTests
         Assert.True(second >= first);
         Assert.Equal((ulong)SnowflakeType.Channel, (first >> 4) & 0xF);
     }
+    [Fact]
+    public void ATimeBeforeTheEpochIsRejectedRatherThanWrapped()
+    {
+        // The epoch subtraction is unsigned: 2024 would wrap to an id above
+        // every real one, so a `before` bound built from it would quietly match
+        // everything. pydoover's signed subtraction fails at the proto layer
+        // instead; this fails at the source.
+        var error = Assert.Throws<ArgumentOutOfRangeException>(
+            () => Snowflake.GenerateAt(Snowflake.DooverEpoch - 1));
+
+        Assert.Contains("doover epoch", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheEpochItselfIsTheLowestValidStamp()
+    {
+        Assert.Equal(Snowflake.DooverEpoch, Snowflake.UnixMillisFrom(
+            Snowflake.GenerateAt(Snowflake.DooverEpoch)));
+    }
 }

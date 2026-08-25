@@ -61,23 +61,26 @@ public sealed class RunOptions
                 }
                 else if (arg.StartsWith("--", StringComparison.Ordinal) && it.MoveNext())
                 {
-                    cli[arg[2..]] = it.Current;
+                    // pydoover's argparse accepted both spellings of every flag
+                    // (`--dda-uri` and `--dda_uri`), and device scripts use
+                    // either; normalising here is what keeps both working.
+                    cli[Normalise(arg[2..])] = it.Current;
                 }
             }
         }
 
         var options = new RunOptions
         {
-            DdaUri = Pick("dda-uri", "DDA_URI", "localhost:50051"),
-            PlatformUri = Pick("plt-uri", "PLT_URI", "localhost:50053"),
-            ModbusUri = Pick("modbus-uri", "MODBUS_URI", "localhost:50054"),
-            AppKey = Pick("app-key", "APP_KEY", string.Empty),
-            ConfigFilePath = Optional("config-fp", "CONFIG_FP"),
+            DdaUri = Pick("dda_uri", "DDA_URI", "localhost:50051"),
+            PlatformUri = Pick("plt_uri", "PLT_URI", "localhost:50053"),
+            ModbusUri = Pick("modbus_uri", "MODBUS_URI", "localhost:50054"),
+            AppKey = Pick("app_key", "APP_KEY", string.Empty),
+            ConfigFilePath = Optional("config_fp", "CONFIG_FP"),
             Debug = debugFlag || Environment.GetEnvironmentVariable("DEBUG") == "1",
         };
 
         if (int.TryParse(
-                Pick("healthcheck-port", "HEALTHCHECK_PORT", HealthcheckServer.DefaultPort.ToString(CultureInfo.InvariantCulture)),
+                Pick("healthcheck_port", "HEALTHCHECK_PORT", HealthcheckServer.DefaultPort.ToString(CultureInfo.InvariantCulture)),
                 NumberStyles.Integer,
                 CultureInfo.InvariantCulture,
                 out var port))
@@ -85,7 +88,7 @@ public sealed class RunOptions
             options.HealthcheckPort = port;
         }
 
-        if (Optional("remote-dev", "REMOTE_DEV") is { } host)
+        if (Optional("remote_dev", "REMOTE_DEV") is { } host)
         {
             options.DdaUri = Rewrite(options.DdaUri, host);
             options.PlatformUri = Rewrite(options.PlatformUri, host);
@@ -110,5 +113,7 @@ public sealed class RunOptions
 
         static string Rewrite(string uri, string host) =>
             uri.Replace("localhost", host).Replace("127.0.0.1", host);
+
+        static string Normalise(string name) => name.Replace('-', '_');
     }
 }

@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/Doover/Doover.csproj" />
+    <ProjectReference Include="../../src/Doover.Cli/Doover.Cli.csproj" />
   </ItemGroup>
 
   <ItemGroup>

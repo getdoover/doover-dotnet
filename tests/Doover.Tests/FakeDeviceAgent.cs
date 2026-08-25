@@ -47,6 +47,18 @@ internal sealed record RecordedAgentMessageUpdate(
     ulong? AgentId,
     uint? Qos);
 
+/// <summary>A message the fake holds, so a create can be read back and a query can filter.</summary>
+internal sealed record StoredMessage(ulong MessageId, ulong AuthorId, string Channel, JsonNode? Data);
+
+/// <summary>The bounds a <c>get_messages</c> call carried — absent fields stay null.</summary>
+internal sealed record RecordedMessageQuery(
+    string Channel,
+    ulong? Before,
+    ulong? After,
+    uint? Limit,
+    IReadOnlyList<string> FieldNames,
+    ulong? AgentId);
+
 /// <summary>
 /// An in-process device agent implementing the <c>device_agent.deviceAgent</c>
 /// service over real gRPC — the analogue of pydoover's
@@ -125,11 +137,14 @@ internal sealed class FakeDeviceAgent : IAsyncDisposable
         private readonly List<RecordedAgentAggregateWrite> _aggregateWrites = [];
         private readonly List<RecordedAgentMessage> _messages = [];
         private readonly List<RecordedAgentMessageUpdate> _messageUpdates = [];
+        private readonly List<RecordedMessageQuery> _messageQueries = [];
+        private readonly Dictionary<string, List<StoredMessage>> _messageLog = [];
 
         private readonly ConcurrentDictionary<string, List<Channel<Pb.ChannelEventSubscriptionResponse>>>
             _streams = new();
 
         private ulong _nextMessageId = 1000;
+        private ulong? _lastMessageId;
 
         /// <summary>Whether the agent reports itself synced with the cloud.</summary>
         internal bool CloudSynced { get; set; } = true;
@@ -194,6 +209,117 @@ internal sealed class FakeDeviceAgent : IAsyncDisposable
             }
         }
 
+        /// <summary>
+        /// The channels this agent knows of, scoped the way the real agent scopes
+        /// them: own channels are unprefixed keys, another agent's are
+        /// <c>{agent_id}:{name}</c>.
+        /// </summary>
+        internal IReadOnlyList<KeyValuePair<string, JsonNode?>> ChannelsOf(ulong? agentId)
+        {
+            lock (_gate)
+            {
+                var prefix = agentId is { } id ? $"{id}:" : string.Empty;
+                return _aggregates
+                    .Where(pair => agentId is null
+                        ? !pair.Key.Contains(':')
+                        : pair.Key.StartsWith(prefix, StringComparison.Ordinal))
+                    .Select(pair => KeyValuePair.Create(
+                        pair.Key[prefix.Length..], JsonUtil.Clone(pair.Value)))
+                    .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .ToList();
+            }
+        }
+
+        internal IReadOnlyList<RecordedMessageQuery> MessageQueries
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return [.. _messageQueries];
+                }
+            }
+        }
+
+        /// <summary>Put a readable message on a channel, as history would already hold.</summary>
+        internal void SeedMessage(
+            string channel,
+            ulong messageId,
+            JsonNode? data,
+            ulong authorId = 77,
+            ulong? agentId = null)
+        {
+            lock (_gate)
+            {
+                var key = KeyFor(channel, agentId);
+                if (!_messageLog.TryGetValue(key, out var log))
+                {
+                    _messageLog[key] = log = [];
+                }
+
+                log.Add(new StoredMessage(messageId, authorId, channel, JsonUtil.Clone(data)));
+                log.Sort((left, right) => left.MessageId.CompareTo(right.MessageId));
+            }
+        }
+
+        internal StoredMessage? Message(string key, ulong messageId)
+        {
+            lock (_gate)
+            {
+                return _messageLog.TryGetValue(key, out var log)
+                    ? log.FirstOrDefault(message => message.MessageId == messageId)
+                    : null;
+            }
+        }
+
+        /// <summary>
+        /// Ids ascending, <c>before</c>/<c>after</c> exclusive, then <c>limit</c>
+        /// from the start — enough shape for a test to tell a dropped bound from
+        /// an honoured one.
+        /// </summary>
+        internal IReadOnlyList<StoredMessage> QueryMessages(
+            string key,
+            ulong? before,
+            ulong? after,
+            uint? limit,
+            IReadOnlyList<string> fieldNames)
+        {
+            lock (_gate)
+            {
+                if (!_messageLog.TryGetValue(key, out var log))
+                {
+                    return [];
+                }
+
+                var selected = log
+                    .Where(message => before is null || message.MessageId < before)
+                    .Where(message => after is null || message.MessageId > after)
+                    .AsEnumerable();
+
+                if (limit is { } max)
+                {
+                    selected = selected.Take((int)max);
+                }
+
+                return selected.Select(message => fieldNames.Count == 0 || message.Data is not JsonObject data
+                    ? message
+                    : message with
+                    {
+                        Data = new JsonObject(data
+                            .Where(pair => fieldNames.Contains(pair.Key))
+                            .Select(pair => KeyValuePair.Create(pair.Key, JsonUtil.Clone(pair.Value)))),
+                    }).ToList();
+            }
+        }
+
+        internal void Record(RecordedMessageQuery query)
+        {
+            lock (_gate)
+            {
+                _messageQueries.Add(query);
+            }
+        }
+
         internal string KeyFor(string channel, ulong? agentId) =>
             agentId is { } id ? $"{id}:{channel}" : channel;
 
@@ -213,12 +339,25 @@ internal sealed class FakeDeviceAgent : IAsyncDisposable
             }
         }
 
+        /// <summary>The id assigned to the most recent create, for a test that has to reply to it.</summary>
+        internal ulong? LastMessageId
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _lastMessageId;
+                }
+            }
+        }
+
         internal ulong Record(RecordedAgentMessage message)
         {
             lock (_gate)
             {
                 _messages.Add(message);
-                return _nextMessageId++;
+                _lastMessageId = _nextMessageId++;
+                return _lastMessageId.Value;
             }
         }
 
@@ -422,12 +561,106 @@ internal sealed class FakeDeviceAgent : IAsyncDisposable
                 request.HasAgentId ? request.AgentId : null,
                 request.HasQos ? request.Qos : null));
 
+            // Readable back through get_message/get_messages, as it would be on
+            // the real agent.
+            _state.SeedMessage(
+                request.ChannelName,
+                messageId,
+                JsonUtil.TryParse(request.DataJson),
+                authorId: 1,
+                agentId: request.HasAgentId ? request.AgentId : null);
+
             return Task.FromResult(new Pb.CreateMessageResponse
             {
                 ResponseHeader = _state.Header(true),
                 MessageId = messageId,
             });
         }
+
+        public override Task<Pb.GetMessageResponse> GetMessage(
+            Pb.GetMessageRequest request,
+            ServerCallContext context)
+        {
+            var key = _state.KeyFor(request.ChannelName, request.HasAgentId ? request.AgentId : null);
+            var message = _state.Message(key, request.MessageId);
+            if (message is null)
+            {
+                return Task.FromResult(new Pb.GetMessageResponse
+                {
+                    ResponseHeader = _state.Header(false, 404, $"message {request.MessageId} not found"),
+                });
+            }
+
+            return Task.FromResult(new Pb.GetMessageResponse
+            {
+                ResponseHeader = _state.Header(true),
+                Message = Encode(message),
+            });
+        }
+
+        public override Task<Pb.GetMessagesResponse> GetMessages(
+            Pb.GetMessagesRequest request,
+            ServerCallContext context)
+        {
+            var agentId = request.HasAgentId ? request.AgentId : (ulong?)null;
+            _state.Record(new RecordedMessageQuery(
+                request.ChannelName,
+                request.HasBefore ? request.Before : null,
+                request.HasAfter ? request.After : null,
+                request.HasLimit ? request.Limit : null,
+                request.FieldNames.ToList(),
+                agentId));
+
+            var response = new Pb.GetMessagesResponse { ResponseHeader = _state.Header(true) };
+            response.Messages.AddRange(_state.QueryMessages(
+                _state.KeyFor(request.ChannelName, agentId),
+                request.HasBefore ? request.Before : null,
+                request.HasAfter ? request.After : null,
+                request.HasLimit ? request.Limit : null,
+                request.FieldNames).Select(Encode));
+            return Task.FromResult(response);
+        }
+
+        public override Task<Pb.TurnCredentialResponse> GetTurnCredential(
+            Pb.TurnCredentialRequest request,
+            ServerCallContext context)
+        {
+            if (request.CameraName != "front_gate")
+            {
+                return Task.FromResult(new Pb.TurnCredentialResponse
+                {
+                    ResponseHeader = _state.Header(false, 404, "no such camera"),
+                });
+            }
+
+            var credential = new Pb.TurnCredential
+            {
+                Username = "turn-user",
+                Credential = "turn-secret",
+                Ttl = 3600,
+                ExpiresAt = 1700000000,
+            };
+            credential.Uris.Add("turn:turn.doover.com:3478");
+            credential.Uris.Add("turns:turn.doover.com:5349");
+
+            return Task.FromResult(new Pb.TurnCredentialResponse
+            {
+                ResponseHeader = _state.Header(true),
+                TurnCredential = credential,
+            });
+        }
+
+        /// <summary>
+        /// Only <c>data_json</c> is populated: the lossy <c>Struct</c> field is
+        /// what an old agent would send, and the client deliberately ignores it.
+        /// </summary>
+        private static Pb.Message Encode(StoredMessage message) => new()
+        {
+            MessageId = message.MessageId,
+            AuthorId = message.AuthorId,
+            Channel = new Pb.ChannelID { Name = message.Channel },
+            DataJson = JsonUtil.Serialize(message.Data),
+        };
 
         public override Task<Pb.UpdateMessageResponse> UpdateMessage(
             Pb.UpdateMessageRequest request,
@@ -477,12 +710,29 @@ internal sealed class FakeDeviceAgent : IAsyncDisposable
             Pb.ListChannelsRequest request,
             ServerCallContext context)
         {
+            var agentId = request.HasAgentId ? request.AgentId : (ulong?)null;
             var response = new Pb.ListChannelsResponse
             {
                 ResponseHeader = _state.Header(true),
-                FromCloud = true,
+                FromCloud = _state.CloudSynced,
             };
-            response.Channels.Add(new Pb.ChannelDetails { ChannelName = "tag_values" });
+
+            foreach (var (name, data) in _state.ChannelsOf(agentId))
+            {
+                var details = new Pb.ChannelDetails { ChannelName = name };
+                if (request.IncludeAggregate)
+                {
+                    details.Aggregate = JsonUtil.Serialize(data);
+                }
+
+                if (agentId is { } id)
+                {
+                    details.AgentId = id;
+                }
+
+                response.Channels.Add(details);
+            }
+
             return Task.FromResult(response);
         }
 

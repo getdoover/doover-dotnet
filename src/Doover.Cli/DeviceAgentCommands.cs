@@ -24,6 +24,7 @@ internal static class DeviceAgentCommands
         string appKey,
         string command,
         CommandLine args,
+        TextWriter stdout,
         CancellationToken cancellationToken)
     {
         using var raw = DeviceAgentClient.Connect(uri);
@@ -31,6 +32,10 @@ internal static class DeviceAgentCommands
 
         // A channel may live on another agent; the option is accepted on every
         // channel-scoped command, as it is on the wire.
+        //
+        // Resolve the ref where the channel name is read, before the command
+        // calls RejectUnknownOptions() — reading --agent-id after that check
+        // would have it reported as an unknown option.
         ChannelRef Channel(string name) =>
             args.GetUInt64("agent_id") is { } agentId
                 ? ChannelRef.OnAgent(name, agentId)
@@ -89,15 +94,15 @@ internal static class DeviceAgentCommands
 
             case "fetch_channel_aggregate":
             {
-                var name = args.Positional(0, "channel name");
+                var channel = Channel(args.Positional(0, "channel name"));
                 args.RejectUnknownOptions();
-                var aggregate = await client.FetchChannelAggregateAsync(Channel(name), cancellationToken);
+                var aggregate = await client.FetchChannelAggregateAsync(channel, cancellationToken);
                 return aggregate?.ToJson();
             }
 
             case "update_channel_aggregate":
             {
-                var name = args.Positional(0, "channel name");
+                var channel = Channel(args.Positional(0, "channel name"));
                 var data = args.PositionalJson(1, "aggregate payload");
                 var options = new AggregateOptions
                 {
@@ -120,18 +125,18 @@ internal static class DeviceAgentCommands
                 if (quiet)
                 {
                     await client.UpdateChannelAggregateAsync(
-                        Channel(name), data, options, cancellationToken);
+                        channel, data, options, cancellationToken);
                     return null;
                 }
 
                 var updated = await client.UpdateChannelAggregateReturningAsync(
-                    Channel(name), data, options, cancellationToken);
+                    channel, data, options, cancellationToken);
                 return updated?.ToJson();
             }
 
             case "create_message":
             {
-                var name = args.Positional(0, "channel name");
+                var channel = Channel(args.Positional(0, "channel name"));
                 var data = args.PositionalJson(1, "message payload");
                 var options = new MessageWriteOptions
                 {
@@ -141,13 +146,13 @@ internal static class DeviceAgentCommands
                 args.RejectUnknownOptions();
 
                 var messageId = await client.CreateMessageAsync(
-                    Channel(name), data, options, cancellationToken);
+                    channel, data, options, cancellationToken);
                 return JsonValue.Create(messageId);
             }
 
             case "send_oneshot_message":
             {
-                var name = args.Positional(0, "channel name");
+                var channel = Channel(args.Positional(0, "channel name"));
                 var data = args.PositionalJson(1, "message payload");
                 var options = new MessageWriteOptions
                 {
@@ -156,23 +161,23 @@ internal static class DeviceAgentCommands
                 };
                 args.RejectUnknownOptions();
 
-                await client.SendOneShotMessageAsync(Channel(name), data, options, cancellationToken);
+                await client.SendOneShotMessageAsync(channel, data, options, cancellationToken);
                 return JsonValue.Create(true);
             }
 
             case "fetch_message":
             {
-                var name = args.Positional(0, "channel name");
+                var channel = Channel(args.Positional(0, "channel name"));
                 var messageId = ulong.Parse(args.Positional(1, "message id"));
                 args.RejectUnknownOptions();
 
-                var message = await client.FetchMessageAsync(Channel(name), messageId, cancellationToken);
+                var message = await client.FetchMessageAsync(channel, messageId, cancellationToken);
                 return MessageJson(message);
             }
 
             case "list_messages":
             {
-                var name = args.Positional(0, "channel name");
+                var channel = Channel(args.Positional(0, "channel name"));
                 // The bounds are snowflake ids on the wire. `--before`/`--after`
                 // take a time (unix milliseconds or ISO-8601, as pydoover's
                 // datetime-typed arguments did) and are converted; pass a
@@ -195,13 +200,13 @@ internal static class DeviceAgentCommands
 
                 args.RejectUnknownOptions();
 
-                var messages = await client.ListMessagesAsync(Channel(name), options, cancellationToken);
+                var messages = await client.ListMessagesAsync(channel, options, cancellationToken);
                 return new JsonArray(messages.Select(m => (JsonNode?)MessageJson(m)).ToArray());
             }
 
             case "update_message":
             {
-                var name = args.Positional(0, "channel name");
+                var channel = Channel(args.Positional(0, "channel name"));
                 var messageId = ulong.Parse(args.Positional(1, "message id"));
                 var data = args.PositionalJson(2, "message payload");
                 var options = new UpdateMessageOptions
@@ -213,7 +218,7 @@ internal static class DeviceAgentCommands
                 args.RejectUnknownOptions();
 
                 var updated = await client.UpdateMessageAsync(
-                    Channel(name), messageId, data, options, cancellationToken);
+                    channel, messageId, data, options, cancellationToken);
                 return MessageJson(updated);
             }
 
@@ -235,7 +240,7 @@ internal static class DeviceAgentCommands
 
             case "listen_channel":
             {
-                var name = args.Positional(0, "channel name");
+                var channel = Channel(args.Positional(0, "channel name"));
                 var limit = args.GetInt64("limit");
                 args.RejectUnknownOptions();
 
@@ -243,9 +248,9 @@ internal static class DeviceAgentCommands
                 // printing one JSON object per event — pydoover's behaviour.
                 var seen = 0L;
                 await foreach (var channelEvent in
-                               client.SubscribeEventsAsync(Channel(name), null, cancellationToken))
+                               client.SubscribeEventsAsync(channel, null, cancellationToken))
                 {
-                    Console.WriteLine(PythonJson.Dump(new JsonObject
+                    stdout.WriteLine(PythonJson.Dump(new JsonObject
                     {
                         ["event_name"] = channelEvent.EventName,
                         ["channel"] = channelEvent.Channel,

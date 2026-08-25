@@ -140,10 +140,10 @@ public sealed class ModbusClient : IDisposable
     private readonly object _gate = new();
 
     /// <summary>
-    /// Running read-register subscription tasks (pydoover
-    /// <c>subscription_tasks</c>), cancelled by <see cref="Close"/>.
+    /// Running read-register subscriptions (pydoover
+    /// <c>subscription_tasks</c>), stopped by <see cref="Close"/>.
     /// </summary>
-    private readonly List<CancellationTokenSource> _subscriptions = [];
+    private readonly List<SubscriptionHandle> _subscriptions = [];
 
     public ModbusClient(string? uri = null, ILogger? logger = null)
     {
@@ -164,20 +164,19 @@ public sealed class ModbusClient : IDisposable
         CancellationToken cancellationToken = default) =>
         _shared.WaitUntilHealthyAsync(interval, cancellationToken);
 
-    /// <summary>Cancel all running read-register subscriptions (pydoover <c>close</c>).</summary>
+    /// <summary>Stop all running read-register subscriptions (pydoover <c>close</c>).</summary>
     public void Close()
     {
-        List<CancellationTokenSource> running;
+        List<SubscriptionHandle> running;
         lock (_gate)
         {
             running = [.. _subscriptions];
             _subscriptions.Clear();
         }
 
-        foreach (var source in running)
+        foreach (var subscription in running)
         {
-            source.Cancel();
-            source.Dispose();
+            subscription.StopFromOwner();
         }
     }
 
@@ -447,24 +446,34 @@ public sealed class ModbusClient : IDisposable
     /// <para>
     /// The subscription re-registers with the sidecar whenever the stream ends or
     /// errors (a sidecar restart, a connection drop), so callbacks keep flowing
-    /// after a reconnect. The task is cancelled by <see cref="Close"/>; the
-    /// returned source cancels it individually.
+    /// after a reconnect. Dispose the returned handle to stop just this
+    /// subscription; <see cref="Close"/> stops all of them.
     /// </para>
     /// </summary>
-    public CancellationTokenSource AddReadRegisterSubscription(
+    public SubscriptionHandle AddReadRegisterSubscription(
         RegisterRange range,
         int pollSeconds,
         Action<IReadOnlyList<int>?> callback)
     {
-        var source = new CancellationTokenSource();
+        SubscriptionHandle handle = null!;
+        handle = new SubscriptionHandle(stopped =>
+        {
+            lock (_gate)
+            {
+                _subscriptions.Remove(stopped);
+            }
+        });
+
+        // Read the token before starting the task: it is unavailable once the
+        // handle is stopped, and a caller may stop it immediately.
+        var token = handle.Token;
         lock (_gate)
         {
-            _subscriptions.Add(source);
+            _subscriptions.Add(handle);
         }
 
         _ = Task.Run(async () =>
         {
-            var token = source.Token;
             while (!token.IsCancellationRequested)
             {
                 try
@@ -498,7 +507,7 @@ public sealed class ModbusClient : IDisposable
             }
         }, CancellationToken.None);
 
-        return source;
+        return handle;
     }
 
     private static void ApplyBusSettings(

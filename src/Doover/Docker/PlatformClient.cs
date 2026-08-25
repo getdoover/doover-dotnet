@@ -38,10 +38,10 @@ public sealed class PlatformClient : IDisposable
     private readonly object _gate = new();
 
     /// <summary>
-    /// Running DI pulse listener tasks (pydoover <c>pulse_counter_listeners</c>),
-    /// cancelled by <see cref="Close"/>.
+    /// Running DI pulse listeners (pydoover <c>pulse_counter_listeners</c>),
+    /// stopped by <see cref="Close"/>.
     /// </summary>
-    private readonly List<CancellationTokenSource> _listeners = [];
+    private readonly List<SubscriptionHandle> _listeners = [];
 
     public PlatformClient(string? uri = null, ILogger? logger = null)
     {
@@ -66,20 +66,19 @@ public sealed class PlatformClient : IDisposable
         CancellationToken cancellationToken = default) =>
         _shared.WaitUntilHealthyAsync(interval, cancellationToken);
 
-    /// <summary>Cancel all running DI pulse listeners (pydoover <c>close</c>).</summary>
+    /// <summary>Stop all running DI pulse listeners (pydoover <c>close</c>).</summary>
     public void Close()
     {
-        List<CancellationTokenSource> running;
+        List<SubscriptionHandle> running;
         lock (_gate)
         {
             running = [.. _listeners];
             _listeners.Clear();
         }
 
-        foreach (var source in running)
+        foreach (var listener in running)
         {
-            source.Cancel();
-            source.Dispose();
+            listener.StopFromOwner();
         }
     }
 
@@ -832,26 +831,36 @@ public sealed class PlatformClient : IDisposable
     /// <paramref name="startCount"/>, and invoking
     /// <paramref name="callback"/> for each pulse with a positive delta.
     /// <para>
-    /// The task is cancelled by <see cref="Close"/>; the returned source cancels
-    /// it individually.
+    /// Dispose the returned handle to stop just this listener;
+    /// <see cref="Close"/> stops all of them.
     /// </para>
     /// </summary>
-    public CancellationTokenSource StartDiPulseListener(
+    public SubscriptionHandle StartDiPulseListener(
         int di,
         Edge edge,
         ulong startCount,
         Action<PulseCounterUpdate> callback)
     {
-        var source = new CancellationTokenSource();
+        SubscriptionHandle handle = null!;
+        handle = new SubscriptionHandle(stopped =>
+        {
+            lock (_gate)
+            {
+                _listeners.Remove(stopped);
+            }
+        });
+
+        // Read the token before starting the task: it is unavailable once the
+        // handle is stopped, and a caller may stop it immediately.
+        var token = handle.Token;
         lock (_gate)
         {
-            _listeners.Add(source);
+            _listeners.Add(handle);
         }
 
         _ = Task.Run(async () =>
         {
             var counter = startCount;
-            var token = source.Token;
             while (!token.IsCancellationRequested)
             {
                 try
@@ -898,7 +907,7 @@ public sealed class PlatformClient : IDisposable
             }
         }, CancellationToken.None);
 
-        return source;
+        return handle;
     }
 
     /// <summary>

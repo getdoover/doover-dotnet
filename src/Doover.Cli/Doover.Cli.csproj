@@ -22,4 +22,9 @@
     <ProjectReference Include="../Doover/Doover.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The command surface is internal; the tests drive it directly. -->
+    <InternalsVisibleTo Include="Doover.Tests" />
+  </ItemGroup>
+
 </Project>

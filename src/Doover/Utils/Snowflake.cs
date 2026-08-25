@@ -68,8 +68,23 @@ public static class Snowflake
         SnowflakeType typeId = SnowflakeType.Unknown,
         byte regionId = 0,
         ushort instanceId = 0,
-        bool useRand = false) =>
-        Assemble(unixMillis - DooverEpoch, typeId, regionId, instanceId, useRand ? NextRand() : 0);
+        bool useRand = false)
+    {
+        // pydoover's subtraction is signed, so a pre-epoch time gives a negative
+        // id that protobuf then refuses to put in a uint64 field — loud, if
+        // late. The same subtraction here is unsigned and would wrap to a huge
+        // valid-looking id, turning "list messages before 2024" into a bound
+        // above every real message. Fail at the source instead.
+        if (unixMillis < DooverEpoch)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(unixMillis),
+                unixMillis,
+                $"a snowflake id cannot predate the doover epoch ({DooverEpoch} ms, 2025-01-01)");
+        }
+
+        return Assemble(unixMillis - DooverEpoch, typeId, regionId, instanceId, useRand ? NextRand() : 0);
+    }
 
     /// <summary>Recover the unix-millisecond timestamp embedded in a snowflake ID.</summary>
     public static ulong UnixMillisFrom(ulong snowflakeId) => (snowflakeId >> 22) + DooverEpoch;
